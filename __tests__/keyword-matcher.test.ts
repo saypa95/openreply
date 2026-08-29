@@ -178,3 +178,58 @@ describe("matchKeywords — edge cases", () => {
     expect(result.matched).toBe(true);
   });
 });
+
+describe("matchKeywords — symbol-only keywords", () => {
+  // "+" is the standard way a Russian-speaking audience signals interest, and
+  // the cleaning step used to erase it on both sides, leaving the keyword dead.
+  const RU = ["+", "цена", "цену"];
+
+  it("should match a comment that is just the symbol", () => {
+    const result = matchKeywords("+", RU, true);
+    expect(result.matched).toBe(true);
+    expect(result.matchedKeyword).toBe("+");
+  });
+
+  it("should match a repeated symbol", () => {
+    expect(matchKeywords("++", RU, true).matched).toBe(true);
+  });
+
+  it("should match the symbol next to other text", () => {
+    expect(matchKeywords("+ хочу", RU, true).matched).toBe(true);
+  });
+
+  it("should match the symbol alongside emojis", () => {
+    expect(matchKeywords("+🔥", RU, true).matched).toBe(true);
+  });
+
+  it("should fire once when several keywords match, not once per keyword", () => {
+    const result = matchKeywords("+цена", RU, true);
+    expect(result.matched).toBe(true);
+    // First hit in declaration order wins; the caller sends one DM either way.
+    expect(result.matchedKeyword).toBe("+");
+  });
+
+  it("should still match a word keyword when no symbol is present", () => {
+    const result = matchKeywords("Цена?", RU, true);
+    expect(result.matched).toBe(true);
+    expect(result.matchedKeyword).toBe("цена");
+  });
+
+  it("should not match a comment without any keyword", () => {
+    expect(matchKeywords("красивые очки", RU, true).matched).toBe(false);
+  });
+
+  it("should not match an emoji-only comment on a symbol keyword", () => {
+    expect(matchKeywords("🔥🔥", RU, true).matched).toBe(false);
+  });
+
+  it("should not let a symbol comment match a word keyword", () => {
+    expect(matchKeywords("+", ["цена"], true).matched).toBe(false);
+  });
+
+  it("should reach a symbol keyword listed after word keywords", () => {
+    const result = matchKeywords("+", ["цена", "+"], true);
+    expect(result.matched).toBe(true);
+    expect(result.matchedKeyword).toBe("+");
+  });
+});

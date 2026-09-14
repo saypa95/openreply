@@ -5,6 +5,20 @@ import {
   getCurrentWorkspaceContext,
 } from "@/lib/workspace-access";
 
+/**
+ * Disconnect an Instagram account.
+ *
+ * This only revokes the stored credentials: the account row, its campaigns, DM
+ * history, tracked links and follower snapshots all stay. Deleting the row
+ * instead would cascade every one of those away, which is never what
+ * "disconnect" means — and reconnecting mints a new row id, so nothing would
+ * come back. Clearing the token leaves the row's id intact, so the OAuth
+ * callback's upsert (keyed on instagramId) revives the exact same campaigns.
+ *
+ * An empty `accessToken` is the established "no credentials" sentinel: the DM
+ * worker fails jobs with "No Instagram access token available", the comment
+ * sweep skips the account, and the refresh cron ignores it.
+ */
 export async function POST(request: NextRequest) {
   const context = await getCurrentWorkspaceContext();
   if (!context) {
@@ -25,12 +39,17 @@ export async function POST(request: NextRequest) {
   const instagramAccountId =
     typeof body.instagramAccountId === "string" ? body.instagramAccountId : null;
 
-  await prisma.instagramAccount.deleteMany({
+  const { count } = await prisma.instagramAccount.updateMany({
     where: {
       workspaceId: context.workspaceId,
       ...(instagramAccountId ? { id: instagramAccountId } : {}),
     },
+    data: {
+      accessToken: "",
+      tokenExpiresAt: null,
+      webhookSubscribed: false,
+    },
   });
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, data: { disconnected: count } });
 }

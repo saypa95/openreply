@@ -46,6 +46,9 @@ export default function PostPicker({
   const [posts, setPosts] = useState<InstagramPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The account exists but its token is gone (disconnected, or invalidated by
+  // Instagram). Nothing is wrong with the campaign — it just needs OAuth again.
+  const [needsReconnect, setNeedsReconnect] = useState(false);
   const [query, setQuery] = useState("");
   // The post currently hovered — its video (if it's a reel) plays a preview.
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -84,6 +87,7 @@ export default function PostPicker({
           writeCache(cacheKey, data.data);
         } else if (!cached.data) {
           setError(data.error ?? "Failed to load posts");
+          setNeedsReconnect(data.reason === "reconnect");
         }
       })
       .catch(() => {
@@ -112,7 +116,12 @@ export default function PostPicker({
     return (
       <div className="text-center py-8">
         <p className="text-sm text-muted">{error}</p>
-        <p className="text-xs text-zinc-500 mt-1">Connect your Instagram account first</p>
+        <a
+          href="/settings"
+          className="mt-2 inline-block text-xs font-medium text-accent hover:underline"
+        >
+          {needsReconnect ? "Reconnect Instagram" : "Open settings"}
+        </a>
       </div>
     );
   }

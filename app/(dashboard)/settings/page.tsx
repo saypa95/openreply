@@ -15,11 +15,14 @@ interface SettingsData {
     instagramId: string;
     tokenExpiresAt: string | null;
     webhookSubscribed: boolean;
+    connected: boolean;
   } | null;
   instagramAccounts: Array<
     AccountOption & {
       tokenExpiresAt: string | null;
       webhookSubscribed: boolean;
+      /** False once disconnected: the row and its campaigns stay, the token is gone. */
+      connected: boolean;
     }
   >;
 }
@@ -75,7 +78,11 @@ export default function SettingsPage() {
   }
 
   async function disconnectInstagram(instagramAccountId: string) {
-    if (!confirm("Disconnect Instagram? Campaigns for this account will stop sending DMs.")) {
+    if (
+      !confirm(
+        "Disconnect Instagram? Campaigns, DM history and links are kept — they just stop sending until you reconnect this account."
+      )
+    ) {
       return;
     }
 
@@ -123,6 +130,7 @@ export default function SettingsPage() {
   }
 
   const accounts = data?.instagramAccounts ?? [];
+  const connectedCount = accounts.filter((account) => account.connected).length;
   const canManageMembers =
     membersData?.currentUserRole === "OWNER" ||
     membersData?.currentUserRole === "ADMIN";
@@ -162,12 +170,12 @@ export default function SettingsPage() {
             <div>
               <p className="text-sm font-medium text-foreground">Accounts</p>
               <p className="text-xs text-muted mt-0.5">
-                {accounts.length} connected Instagram profile
-                {accounts.length === 1 ? "" : "s"}
+                {connectedCount} connected Instagram profile
+                {connectedCount === 1 ? "" : "s"}
               </p>
             </div>
             <span className="text-sm text-muted">
-              {accounts.length > 0 ? `${accounts.length} connected` : "None"}
+              {connectedCount > 0 ? `${connectedCount} connected` : "None"}
             </span>
           </div>
 
@@ -186,23 +194,39 @@ export default function SettingsPage() {
                   <p className="text-sm font-semibold text-foreground">
                     @{account.username}
                   </p>
-                  <p className="mt-1 text-xs text-muted">
-                    Token expires{" "}
-                    {account.tokenExpiresAt
-                      ? new Date(account.tokenExpiresAt).toLocaleDateString()
-                      : "not available"}{" "}
-                    · {account.webhookSubscribed ? "Webhook ready" : "Webhook pending"}
-                  </p>
+                  {account.connected ? (
+                    <p className="mt-1 text-xs text-muted">
+                      Token expires{" "}
+                      {account.tokenExpiresAt
+                        ? new Date(account.tokenExpiresAt).toLocaleDateString()
+                        : "not available"}{" "}
+                      · {account.webhookSubscribed ? "Webhook ready" : "Webhook pending"}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-error">
+                      Disconnected — campaigns are paused until you reconnect.
+                      Nothing was deleted.
+                    </p>
+                  )}
                 </div>
-                <button
-                  onClick={() => disconnectInstagram(account.id)}
-                  disabled={busy === `disconnect:${account.id}`}
-                  className="inline-flex items-center justify-center rounded border border-error/20 px-4 py-2 text-sm font-medium text-error transition-all hover:border-error/40 hover:bg-error/10 disabled:opacity-50"
-                >
-                  {busy === `disconnect:${account.id}`
-                    ? "Disconnecting..."
-                    : "Disconnect"}
-                </button>
+                {account.connected ? (
+                  <button
+                    onClick={() => disconnectInstagram(account.id)}
+                    disabled={busy === `disconnect:${account.id}`}
+                    className="inline-flex items-center justify-center rounded border border-error/20 px-4 py-2 text-sm font-medium text-error transition-all hover:border-error/40 hover:bg-error/10 disabled:opacity-50"
+                  >
+                    {busy === `disconnect:${account.id}`
+                      ? "Disconnecting..."
+                      : "Disconnect"}
+                  </button>
+                ) : (
+                  <a
+                    href="/api/instagram/connect"
+                    className="inline-flex items-center justify-center rounded bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+                  >
+                    Reconnect
+                  </a>
+                )}
               </div>
             ))}
           </div>

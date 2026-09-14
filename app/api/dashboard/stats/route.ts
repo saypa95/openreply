@@ -7,6 +7,18 @@ import {
   summarizeDmStatuses,
 } from "@/lib/tracking/analytics";
 
+/**
+ * Drop the encrypted token from an account row and keep only the one bit the
+ * client needs from it: whether the account still holds credentials. A
+ * disconnected account keeps its row (and its campaigns) with an empty token.
+ */
+function toAccountSummary<T extends { accessToken: string }>({
+  accessToken,
+  ...account
+}: T) {
+  return { ...account, connected: accessToken !== "" };
+}
+
 export async function GET(request: NextRequest) {
   const workspaceId = await getCurrentWorkspaceId();
   if (!workspaceId) {
@@ -67,6 +79,7 @@ export async function GET(request: NextRequest) {
         instagramId: true,
         tokenExpiresAt: true,
         webhookSubscribed: true,
+        accessToken: true,
       },
     }),
     prisma.instagramAccount.findMany({
@@ -79,6 +92,7 @@ export async function GET(request: NextRequest) {
         name: true,
         tokenExpiresAt: true,
         webhookSubscribed: true,
+        accessToken: true,
       },
     }),
     prisma.automation.count({ where: { workspaceId, ...accountFilter } }),
@@ -195,8 +209,8 @@ export async function GET(request: NextRequest) {
       userName: firstName,
       contactsCount: contactRows.length,
       workspace,
-      instagramAccount,
-      instagramAccounts,
+      instagramAccount: instagramAccount && toAccountSummary(instagramAccount),
+      instagramAccounts: instagramAccounts.map(toAccountSummary),
       selectedInstagramAccountId: selectedAccountId,
       totalAutomations,
       activeAutomations,

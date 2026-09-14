@@ -57,6 +57,39 @@ describe("agency workspace helpers", () => {
     });
   });
 
+  it("blocks an account another workspace disconnected but still has campaigns for", async () => {
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+      workspaceId: "workspace_other",
+      accessToken: "",
+      _count: { automations: 3 },
+    });
+
+    await expect(
+      canConnectInstagramAccount({
+        workspaceId: "workspace_123",
+        instagramId: "ig_123",
+      })
+    ).resolves.toMatchObject({
+      allowed: false,
+      reason: "already_connected",
+    });
+  });
+
+  it("allows claiming an account another workspace disconnected and left empty", async () => {
+    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+      workspaceId: "workspace_other",
+      accessToken: "",
+      _count: { automations: 0 },
+    });
+
+    await expect(
+      canConnectInstagramAccount({
+        workspaceId: "workspace_123",
+        instagramId: "ig_123",
+      })
+    ).resolves.toMatchObject({ allowed: true, reason: null });
+  });
+
   it("allows connecting additional accounts with no plan limit", async () => {
     mockPrisma.instagramAccount.findUnique.mockResolvedValue(null);
 

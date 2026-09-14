@@ -207,7 +207,9 @@ model Automation {
   updatedAt DateTime @updatedAt
 
   workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  /// Restrict, not Cascade: disconnecting an Instagram account must never
+  /// take the workspace's campaigns (and their DM history) with it.
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Restrict)
   dmLogs           DmLog[]
   trackedLinks     TrackedLink[]
   linkClicks       LinkClick[]

@@ -63,7 +63,10 @@ function errMessage(error: unknown): string {
 /** One reconciliation pass across every active campaign. */
 export async function reconcileComments(): Promise<void> {
   const automations = await prisma.automation.findMany({
-    where: { isActive: true },
+    // A disconnected account has no token to sweep with. Its campaigns stay in
+    // place (and resume on reconnect); skipping them here keeps the sweep from
+    // logging the same decrypt failure for every campaign every five minutes.
+    where: { isActive: true, instagramAccount: { accessToken: { not: "" } } },
     select: {
       id: true,
       name: true,

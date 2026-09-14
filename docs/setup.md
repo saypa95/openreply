@@ -220,6 +220,14 @@ You do not have to do anything here; OpenReply handles it. It is worth understan
 
 Meta's `/me` returns two IDs. The `id` field is app-scoped. The `user_id` field is the Instagram professional account ID. Webhooks put `user_id` in `entry.id`, and the messaging API keys off `user_id` too. OpenReply stores `user_id`, so a fresh connection matches correctly. If you upgraded from a very old build and an account was stored with the wrong ID, disconnect and reconnect it once.
 
+### When the connection breaks
+
+Instagram can invalidate a token long before `tokenExpiresAt` — a password change on the account does it, and so does any security reset on Meta's side. The refresh cron cannot help: it only renews tokens that are close to expiring, and an invalidated one cannot be renewed at all. The symptom is every Meta call failing with `OAuthException` code 190, visible on the Logs page and in `OperationalEvent`.
+
+The fix is always the same: Settings, then Connect Instagram, and log in as the same account. You do **not** need to disconnect first — the callback matches on the Instagram account ID and replaces the stored token in place, so campaigns, DM history and links keep working. Comments that arrived while the token was dead are picked up by the next polling sweep, as long as they are still inside the 7-day private-reply window.
+
+Disconnect is non-destructive too: it clears the stored token and nothing else. Campaigns stay, stop sending, and resume when you reconnect the same account.
+
 ## Test it end to end
 
 1. Make sure the account is a tester and has accepted the invite (Step 6), and the app is published (Step 9).

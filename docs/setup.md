@@ -220,6 +220,17 @@ You do not have to do anything here; OpenReply handles it. It is worth understan
 
 Meta's `/me` returns two IDs. The `id` field is app-scoped. The `user_id` field is the Instagram professional account ID. Webhooks put `user_id` in `entry.id`, and the messaging API keys off `user_id` too. OpenReply stores `user_id`, so a fresh connection matches correctly. If you upgraded from a very old build and an account was stored with the wrong ID, disconnect and reconnect it once.
 
+### When a campaign starts answering
+
+A campaign never answers a comment that predates its activation window, and the window is set in two places:
+
+- **On creation** (including imports) it reaches back 48 hours, so a campaign built hours after the reel went up still answers the comments that piled up in the meantime.
+- **On switching a paused campaign back on** it starts at the moment of the switch. Without that, enabling a campaign replays every matching comment still inside the poller's lookback window — straight into people's DMs. A campaign that has never sent anything is the exception: it keeps its creation window, so building one paused and enabling it a minute later behaves like building it enabled.
+
+The poller's own lookback (`COMMENT_POLL_LOOKBACK_HOURS`, 72 by default) still applies on top; the campaign window can only tighten it.
+
+One more rule sits behind this, and it is the reason the window exists. Meta reports `code=1 An unknown error has occurred` on private replies it has *already delivered*. A failed DM is therefore only retried when Meta rejected it before delivery — an expired token or a rate limit. Every other failure is recorded as spent (`DmLog.retryable = false`), and neither the queue nor the next sweep will send it again. The cost is an occasional lead that never gets its DM; the alternative is the same customer receiving the same message every five minutes.
+
 ### When the connection breaks
 
 Instagram can invalidate a token long before `tokenExpiresAt` — a password change on the account does it, and so does any security reset on Meta's side. The refresh cron cannot help: it only renews tokens that are close to expiring, and an invalidated one cannot be renewed at all. The symptom is every Meta call failing with `OAuthException` code 190, visible on the Logs page and in `OperationalEvent`.

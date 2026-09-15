@@ -129,6 +129,9 @@ vi.mock("bullmq", () => {
 });
 
 import { createDMWorker } from "../lib/queue/dm-worker";
+// Resolves to the mocked module above, so `instanceof` matches what the
+// worker sees.
+import { TokenExpiredError } from "@/lib/meta/client";
 
 const usagePeriodStart = new Date("2026-05-01T00:00:00.000Z");
 
@@ -469,17 +472,17 @@ describe("DM Worker — Full Pipeline", () => {
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
   });
 
-  it("should log FAILED, release usage, and re-throw when private reply sending fails", async () => {
+  it("should log an ambiguous send failure as spent and NOT re-throw", async () => {
+    // Meta reports failures on private replies it has actually delivered, so a
+    // queue retry would be a second copy in the recipient's inbox.
     const error = new Error("API Error");
     mockSendPrivateReply.mockRejectedValue(error);
 
     const processor = getProcessor();
 
-    await expect(processor(createMockJob())).rejects.toThrow("API Error");
-    expect(mockReleaseWorkspaceDMReservation).toHaveBeenCalledWith(
-      "workspace_123",
-      usagePeriodStart
-    );
+    await expect(processor(createMockJob())).resolves.toBeUndefined();
+    // The DM may be in their inbox — it keeps counting against the plan.
+    expect(mockReleaseWorkspaceDMReservation).not.toHaveBeenCalled();
     expect(mockPrisma.dmLog.update).toHaveBeenCalledWith({
       where: {
         automationId_commentId: {
@@ -490,8 +493,30 @@ describe("DM Worker — Full Pipeline", () => {
       data: expect.objectContaining({
         status: "FAILED",
         errorMessage: "API Error",
+        retryable: false,
       }),
     });
+  });
+
+  it("should re-throw and release usage when the token was rejected", async () => {
+    // Nothing was delivered, so this one is safe to retry.
+    mockSendPrivateReply.mockRejectedValue(new TokenExpiredError("expired"));
+
+    const processor = getProcessor();
+
+    await expect(processor(createMockJob())).rejects.toThrow("expired");
+    expect(mockReleaseWorkspaceDMReservation).toHaveBeenCalledWith(
+      "workspace_123",
+      usagePeriodStart
+    );
+    expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "FAILED",
+          retryable: true,
+        }),
+      })
+    );
   });
 
   it("should handle missing access token", async () => {
@@ -886,9 +911,7 @@ describe("DM Worker — one private reply per comment", () => {
     );
 
     const processor = getProcessor();
-    await expect(processor(createMockJob())).rejects.toThrow(
-      "The comment is invalid for a private reply"
-    );
+    await expect(processor(createMockJob())).resolves.toBeUndefined();
 
     // A text retry on the same comment would fail identically and overwrite the
     // real reason, so it must not be attempted.

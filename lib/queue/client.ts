@@ -26,6 +26,10 @@ export interface ProcessCommentJob {
   instagramAccountId: string;
   commentId: string;
   commentText: string;
+  // ISO timestamp of the comment itself, when the enqueuing path knows it (the
+  // poller does). Lets the worker drop anything older than the campaign's
+  // activation window, whatever put it in the queue.
+  commentedAt?: string;
   commenterId: string;
   commenterName?: string;
   mediaId: string;

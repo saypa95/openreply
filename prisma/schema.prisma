@@ -199,6 +199,12 @@ model Automation {
   publicReplyMessage String?
   publicReplyMessages String[] @default([])
   isActive       Boolean @default(true)
+  /// Comments posted before this instant are never answered. Set to 48 hours
+  /// before creation (a campaign built after the reel went up still catches the
+  /// comments it already collected), and moved to "now" whenever a campaign
+  /// that has run before is switched back on — so flipping the switch can never
+  /// replay a backlog into people's DMs.
+  answerCommentsSince DateTime?
   wholeWordMatch Boolean @default(true)
   reportShareSlug    String? @unique
   reportShareEnabled Boolean @default(true)
@@ -234,6 +240,11 @@ model DmLog {
   attempts      Int      @default(0)
   dmSentAt      DateTime?
   errorMessage  String?
+  /// Set only when a failed attempt provably never reached Instagram (expired
+  /// token, rate limit). Meta answers `code=1 An unknown error has occurred` on
+  /// private replies it has actually delivered, so every other failure has to be
+  /// treated as "may already be in their inbox" and never retried.
+  retryable     Boolean  @default(false)
 
   // The public comment reply is delivered independently of the DM, so its
   // outcome is tracked separately. publicReplySentAt makes it idempotent across

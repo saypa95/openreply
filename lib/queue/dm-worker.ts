@@ -27,6 +27,7 @@ import {
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
+import { dmLegSettled, isRetryableSendError } from "@/lib/queue/dm-retry";
 import { reserveDMSlot } from "@/lib/utils/rate-limiter";
 import {
   releaseWorkspaceDMReservation,
@@ -195,6 +196,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     commentText,
     commenterId,
     commenterName,
+    commentedAt,
     mediaId,
     originalMediaId,
   } = job.data;
@@ -245,6 +247,18 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       continue;
     }
 
+    // The campaign's activation window. A campaign only answers comments posted
+    // after it was created (minus its backfill) or after it was switched back
+    // on, so enabling one never replays what was already there. Webhook-borne
+    // comments carry no timestamp — they are new by definition.
+    if (
+      commentedAt &&
+      automation.answerCommentsSince &&
+      Date.parse(commentedAt) < automation.answerCommentsSince.getTime()
+    ) {
+      continue;
+    }
+
     const existingLog = await prisma.dmLog.findUnique({
       where: {
         automationId_commentId: {
@@ -254,7 +268,9 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       },
     });
 
-    const alreadyDmd = existingLog?.status === "SENT";
+    // "Already DM'd" covers every attempt that may have reached Instagram, not
+    // just the ones it confirmed — see dmLegSettled.
+    const alreadyDmd = dmLegSettled(existingLog);
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
     const needsDm = !alreadyDmd;
 
@@ -471,6 +487,9 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "FAILED",
           attempts: job.attemptsMade + 1,
           errorMessage: formatError(error),
+          // The rate limiter failed before any message left, so this one is
+          // safe to pick up again.
+          retryable: true,
         },
       });
       throw error;
@@ -658,10 +677,16 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         },
       });
     } catch (error) {
-      await releaseWorkspaceDMReservation(
-        automation.workspaceId,
-        usage.periodStart
-      );
+      // Only give the quota back when the send provably never happened. Meta
+      // answers `code=1` on private replies it has actually delivered, and a
+      // delivered DM has to keep counting against the plan.
+      const retryable = isRetryableSendError(error);
+      if (retryable) {
+        await releaseWorkspaceDMReservation(
+          automation.workspaceId,
+          usage.periodStart
+        );
+      }
 
       await prisma.dmLog.update({
         where: {
@@ -674,9 +699,19 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "FAILED",
           attempts: job.attemptsMade + 1,
           errorMessage: formatError(error),
+          retryable,
         },
       });
-      throw error;
+
+      // Rethrowing hands the job back to the queue for another attempt. Do that
+      // only when we know nothing was delivered; for every other failure a
+      // retry would be a second copy of the same DM in someone's inbox.
+      if (retryable) throw error;
+
+      console.error(
+        `[DM Worker] Not retrying comment ${commentId} for "${automation.name}" — Meta may already have delivered it:`,
+        formatError(error)
+      );
     }
   }
 }

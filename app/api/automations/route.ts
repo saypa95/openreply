@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
+import {
+  activationCutoff,
+  newCampaignCutoff,
+} from "@/lib/automation-activation";
 import { calculateCtr, normalizeTopKeywords } from "@/lib/tracking/analytics";
 import { buildTrackedUrl } from "@/lib/tracking/message";
 import { generateTrackedLinkSlug } from "@/lib/tracking/server";
@@ -426,6 +430,10 @@ export async function POST(request: NextRequest) {
         ? publicReplyList[0] ?? parsed.data.publicReplyMessage ?? null
         : null,
       isActive: parsed.data.isActive,
+      // A campaign built after the post went up still answers the comments it
+      // has already collected — but only back to the backfill window, never the
+      // whole history of the post.
+      answerCommentsSince: newCampaignCutoff(),
       wholeWordMatch: parsed.data.wholeWordMatch,
       workspaceId,
       instagramAccountId: instagramAccount.id,
@@ -536,9 +544,29 @@ export async function PATCH(request: NextRequest) {
     automationData.publicReplyMessage = null;
   }
 
+  // Switching a campaign back on must not replay the comments that piled up
+  // while it was off. One that has never sent anything keeps the window it was
+  // created with, so building a campaign paused and enabling it a minute later
+  // still catches that post's comments.
+  const willBeActive = automationData.isActive ?? existing.isActive;
+  let answerCommentsSince: Date | undefined;
+  if (!existing.isActive && willBeActive) {
+    const previousSends = await prisma.dmLog.count({
+      where: { automationId },
+    });
+    answerCommentsSince = activationCutoff({
+      wasActive: existing.isActive,
+      willBeActive,
+      hasRunBefore: previousSends > 0,
+    });
+  }
+
   const updated = await prisma.automation.update({
     where: { id: automationId },
-    data: automationData,
+    data: {
+      ...automationData,
+      ...(answerCommentsSince ? { answerCommentsSince } : {}),
+    },
   });
 
   // Update, create, or clear the campaign's primary tracked link when a

@@ -35,6 +35,8 @@ import {
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
+import { effectiveCommentCutoffMs } from "@/lib/automation-activation";
+import { DM_LEG_SETTLED_STATUSES } from "@/lib/queue/dm-retry";
 
 // Only consider comments from the last few days — older ones are outside
 // Instagram's private-reply window anyway, so a DM to them would just fail.
@@ -76,6 +78,7 @@ export async function reconcileComments(): Promise<void> {
       keywords: true,
       wholeWordMatch: true,
       publicReplyEnabled: true,
+      answerCommentsSince: true,
       workspaceId: true,
       instagramAccount: {
         select: {
@@ -116,6 +119,7 @@ async function sweepCampaign(
     keywords: string[];
     wholeWordMatch: boolean;
     publicReplyEnabled: boolean;
+    answerCommentsSince: Date | null;
     instagramAccount: {
       id: string;
       instagramId: string;
@@ -170,10 +174,17 @@ async function sweepCampaign(
 
   const queue = getDMQueue();
 
+  // Never look further back than the campaign is allowed to answer: a campaign
+  // switched on today must not reply to comments that were already there.
+  const cutoffMs = effectiveCommentCutoffMs(
+    sinceMs,
+    automation.answerCommentsSince
+  );
+
   for (const mediaId of mediaIds) {
     let comments: InstagramComment[];
     try {
-      comments = await getRecentMediaComments(accessToken, mediaId, sinceMs);
+      comments = await getRecentMediaComments(accessToken, mediaId, cutoffMs);
     } catch (error) {
       stat.errors.push(`Comments ${mediaId}: ${errMessage(error)}`);
       continue;
@@ -203,19 +214,33 @@ async function sweepCampaign(
     });
     if (needsAction.length === 0) continue;
 
-    // Second guard against races: skip comments this campaign has already fully
-    // handled. "Fully handled" depends on the campaign: if it posts a public
-    // reply, the completion signal is publicReplySentAt (a DM alone is not
-    // enough — the reply still has to land); otherwise a SENT DM is enough. This
-    // is what lets a comment whose DM sent but whose public reply failed come
-    // back and retry the reply.
+    // Second guard against races: skip comments this campaign has already
+    // handled. A DM counts as handled once it was *attempted* in a way that may
+    // have reached Instagram — not just when it came back SENT. Meta reports
+    // `code=1` on private replies it has actually delivered, so re-enqueueing a
+    // FAILED row is how the same customer ends up with the same message once per
+    // sweep. Only rows that provably never reached Instagram (retryable
+    // failures, rate-limit skips) come back. PENDING is left alone too: the
+    // queue is already retrying that one.
+    //
+    // A campaign that also posts public replies still comes back until the
+    // reply lands — the DM leg is guarded separately in the worker.
     const handled = await prisma.dmLog.findMany({
       where: {
         automationId: automation.id,
         commentId: { in: needsAction.map((c) => c.id) },
-        ...(automation.publicReplyEnabled
-          ? { publicReplySentAt: { not: null } }
-          : { status: "SENT" }),
+        AND: [
+          {
+            OR: [
+              { status: { in: [...DM_LEG_SETTLED_STATUSES] } },
+              { status: "PENDING" },
+              { status: "FAILED", retryable: false },
+            ],
+          },
+          ...(automation.publicReplyEnabled
+            ? [{ publicReplySentAt: { not: null } }]
+            : []),
+        ],
       },
       select: { commentId: true },
     });
@@ -237,6 +262,7 @@ async function sweepCampaign(
         instagramAccountId: account.instagramId,
         commentId: c.id,
         commentText: c.text ?? "",
+        commentedAt: c.timestamp,
         commenterId: c.from!.id,
         commenterName: c.from?.username,
         mediaId,

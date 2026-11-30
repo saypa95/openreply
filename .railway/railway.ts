@@ -10,8 +10,10 @@ export default defineRailway(() => {
   // Деплой — `railway up` из этой папки (у Railway нет доступа к форку на
   // GitHub), поэтому `source` не задан.
   const worker = service("worker", {
-    build: { buildCommand: "npm run db:generate", buildEnvironment: "V3", builder: "RAILPACK" },
-    start: "npm run worker",
+    // Воркер собирается в один JS-файл и запускается чистым node, без npm/tsx/esbuild
+    // в рантайме: ~240 МБ памяти → ~150 МБ (Railway берёт деньги за память).
+    build: { buildCommand: "npm run db:generate && npm run worker:build", buildEnvironment: "V3", builder: "RAILPACK" },
+    start: "node dist-worker/dm-worker.mjs",
     // Как было в railway.json: при падении перезапускать до 10 раз.
     deploy: { restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 10 },
     replicas: { ams: 1 },

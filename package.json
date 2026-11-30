@@ -11,6 +11,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "worker": "tsx worker/dm-worker.ts",
+    "worker:build": "esbuild worker/dm-worker.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist-worker/dm-worker.mjs --log-level=warning",
+    "worker:start": "node dist-worker/dm-worker.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

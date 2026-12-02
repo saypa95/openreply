@@ -100,6 +100,10 @@ export interface InstagramMediaInsights {
   saved?: number;
   shares?: number;
   total_interactions?: number;
+  /** Reels only, milliseconds. */
+  ig_reels_avg_watch_time?: number;
+  /** Reels only, milliseconds, includes replays. */
+  ig_reels_video_view_total_time?: number;
 }
 
 interface TokenResponse {
@@ -578,6 +582,19 @@ export async function getUserMedia(
   const response = await fetch(url.toString());
   const data = await handleResponse<{ data: InstagramMedia[] }>(response);
   return data.data;
+}
+
+/** Fetch one media object (fresh `media_url` — Instagram CDN links expire). */
+export async function getMedia(
+  accessToken: string,
+  mediaId: string
+): Promise<InstagramMedia> {
+  const url = new URL(`${instagramGraphBase()}/${mediaId}`);
+  url.searchParams.set("fields", MEDIA_FIELDS);
+  url.searchParams.set("access_token", accessToken);
+
+  const response = await fetch(url.toString());
+  return handleResponse<InstagramMedia>(response);
 }
 
 /**
